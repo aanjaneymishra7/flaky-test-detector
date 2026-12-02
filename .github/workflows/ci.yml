@@ -1,0 +1,47 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  demo:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Run the demo suite 20 times and analyse the history
+        run: bash demo/run_history.sh out
+      - name: The real regression must be reported as broken, not flaky
+        run: |
+          python - <<'PY'
+          import json
+          r = json.load(open("out/report.json"))
+          v = {t["test_id"].split("::")[-1]: t for t in r["tests"]}
+          assert v["test_free_shipping_over_500"]["verdict"] == "broken", v["test_free_shipping_over_500"]
+          assert v["test_free_shipping_over_500"]["broken_since"] == "c0ffee06"
+          assert all(v[n]["verdict"] == "stable" for n in ["test_total", "test_coupon", "test_paid_shipping_under_500"])
+          print("ok:", r["counts"])
+          PY
+      - run: cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flaky-report
+          path: out/
